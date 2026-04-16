@@ -1,0 +1,61 @@
+name: drivox
+description: AI-powered dashcam for Android
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Inference
+  tflite_flutter: ^0.12.1
+
+  # Camera
+  camera: any
+
+  # Storage & serialization
+  path_provider: any
+  path: any
+  json_annotation: any
+
+  # Permissions
+  permission_handler: any
+
+  # Sensor
+  geolocator: any
+  sensors_plus: any
+
+  # State
+  provider: any
+
+  # Video
+  video_player: any
+
+  # Utilities
+  uuid: any
+  intl: any
+  logger: any
+  wakelock_plus: any
+  flutter_foreground_task: any
+  google_fonts: any
+  shared_preferences: any
+  vibration: ^1.7.7
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  build_runner: any
+  json_serializable: any
+  flutter_lints: any
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/models/yolov8n_int8.tflite
+    - assets/models/lane_seg_int8.tflite
+    - assets/models/speed_sign_int8.tflite
+    - assets/models/labels_coco.txt
+    - assets/models/labels_speed_signs.txt
