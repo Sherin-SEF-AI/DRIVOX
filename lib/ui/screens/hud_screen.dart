@@ -7,6 +7,10 @@ import '../../state/drivox_state.dart';
 import '../../services/camera_service.dart';
 import '../../services/sensor_service.dart';
 import '../../services/foreground_service_manager.dart';
+import '../../services/inference_engine.dart';
+import '../../services/storage_manager.dart';
+import '../../services/loop_recorder.dart';
+import '../../services/incident_manager.dart';
 import '../../core/permissions.dart';
 import '../../models/detection_result.dart';
 import '../theme/drivox_theme.dart';
@@ -27,6 +31,12 @@ class HUDScreen extends StatefulWidget {
 class _HUDScreenState extends State<HUDScreen> {
   final CameraService _cameraService = CameraService();
   final SensorService _sensorService = SensorService();
+  final InferenceEngine _inferenceEngine = InferenceEngine();
+  final StorageManager _storageManager = StorageManager();
+  
+  LoopRecorder? _loopRecorder;
+  IncidentManager? _incidentManager;
+
   bool _initialized = false;
   AlertLevel? _currentAlert;
   String? _alertMessage;
@@ -42,12 +52,47 @@ class _HUDScreenState extends State<HUDScreen> {
   Future<void> _initSystem() async {
     final granted = await DrivoxPermissions.requestAll();
     if (granted) {
+      // Start Background service for sensors/persistence
       await ForegroundServiceManager.init();
       await ForegroundServiceManager.start();
       
+      // Initialize Systems in UI Isolate to own the Camera hardware
       await _cameraService.init();
       await _sensorService.start();
+      await _inferenceEngine.init();
       
+      if (_cameraService.controller != null) {
+        _loopRecorder = LoopRecorder(
+          controller: _cameraService.controller!,
+          storageManager: _storageManager,
+        );
+        _incidentManager = IncidentManager(_storageManager, _loopRecorder);
+        
+        await _loopRecorder!.startLooping();
+        
+        // Start Inference Loop on Camera Frames
+        _cameraService.controller!.startImageStream((image) async {
+          final result = await _inferenceEngine.runFrame(image);
+          if (mounted) {
+            setState(() {
+              _lastDetection = result;
+              
+              // Handle Alerts
+              if (_lastDetection!.ttcMs > 0 && _lastDetection!.ttcMs < 2.5 && _currentAlert == null) {
+                _showAlert(AlertLevel.warning, 'FORWARD COLLISION WARNING');
+              }
+              if (_lastDetection!.lateralOffset.abs() > 0.6 && _currentAlert == null) {
+                _showAlert(AlertLevel.warning, 'LANE DEPARTURE WARNING');
+              }
+
+              // Sync to Global State
+              context.read<DrivoxState>().setSpeedLimit(result.speedLimit);
+            });
+          }
+          _incidentManager?.processDetection(result);
+        });
+      }
+
       _sensorService.gpsStream.listen((point) {
         if (mounted) {
           final state = context.read<DrivoxState>();
@@ -56,39 +101,10 @@ class _HUDScreenState extends State<HUDScreen> {
         }
       });
 
-      // Listen to messages from background isolate
-      FlutterForegroundTask.addTaskDataCallback((data) {
-        if (data is Map<String, dynamic> && mounted) {
-          setState(() {
-            _lastDetection = DetectionResult(
-              boxes: data['boxes'] ?? [],
-              lanePoints: [],
-              ttcMs: data['ttc'] ?? -1.0,
-              timestamp: DateTime.now(),
-              speedLimit: data['speedLimit'],
-              lateralOffset: data['lateralOffset'] ?? 0.0,
-            );
-
-            // Update Global State
-            final state = context.read<DrivoxState>();
-            state.setSpeedLimit(data['speedLimit']);
-
-            // Handle Alerts
-            if (_lastDetection!.ttcMs > 0 && _lastDetection!.ttcMs < 2.5 && _currentAlert == null) {
-              _showAlert(AlertLevel.warning, 'FORWARD COLLISION WARNING');
-            }
-            if (_lastDetection!.lateralOffset.abs() > 0.6 && _currentAlert == null) {
-              _showAlert(AlertLevel.warning, 'LANE DEPARTURE WARNING');
-            }
-          });
-        }
-      });
-
       setState(() {
         _initialized = true;
       });
       
-      // Auto-start recording for demo
       context.read<DrivoxState>().setRecording(true);
     }
   }
@@ -111,8 +127,10 @@ class _HUDScreenState extends State<HUDScreen> {
 
   @override
   void dispose() {
+    _loopRecorder?.stopLooping();
     _cameraService.dispose();
     _sensorService.stop();
+    _inferenceEngine.dispose();
     _alertTimer?.cancel();
     super.dispose();
   }

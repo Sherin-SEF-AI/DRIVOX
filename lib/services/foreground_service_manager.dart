@@ -23,63 +23,23 @@ class DrivoxTaskHandler extends TaskHandler {
   @override
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
     _storageManager = StorageManager();
-    _cameraService = CameraService();
-    await _cameraService!.init();
+    _incidentManager = IncidentManager(_storageManager!, null);
     
-    if (_cameraService!.controller != null) {
-      _loopRecorder = LoopRecorder(
-        controller: _cameraService!.controller!,
-        storageManager: _storageManager!,
-      );
-      await _loopRecorder!.startLooping();
-      
-      _inferenceEngine = InferenceEngine();
-      await _inferenceEngine!.init();
-      
-      _incidentManager = IncidentManager(_storageManager!, _loopRecorder);
-      
-      _sensorService = SensorService();
-      await _sensorService!.start();
-      _sensorService!.imuStream.listen((sample) {
-        _incidentManager?.processImuSample(sample);
-      });
-      
-      // Start inference loop
-      _startInferenceLoop();
-    }
-  }
-
-  void _startInferenceLoop() {
-    _cameraService!.controller!.startImageStream((image) async {
-      final result = await _inferenceEngine!.runFrame(image);
-      _incidentManager!.processDetection(result);
-      
-      // Send result back to UI isolate
-      FlutterForegroundTask.sendDataToMain({
-        'ttc': result.ttcMs,
-        'speedLimit': result.speedLimit,
-        'lateralOffset': result.lateralOffset,
-        'boxes': result.boxes,
-      });
-
-      // Update notification
-      FlutterForegroundTask.updateService(
-        notificationTitle: 'DRIVOX Recording',
-        notificationText: 'TTC: ${result.ttcMs.toStringAsFixed(1)}s | Limit: ${result.speedLimit ?? "--"}',
-      );
+    _sensorService = SensorService();
+    await _sensorService!.start();
+    _sensorService!.imuStream.listen((sample) {
+      _incidentManager?.processImuSample(sample);
     });
   }
 
   @override
   void onRepeatEvent(DateTime timestamp) {
-    // Periodic tasks if any
+    // Background health checks
   }
 
   @override
   Future<void> onDestroy(DateTime timestamp, bool isUserAction) async {
-    await _loopRecorder?.stopLooping();
-    _cameraService?.dispose();
-    _inferenceEngine?.dispose();
+    _sensorService?.stop();
   }
 }
 
